@@ -16,7 +16,6 @@ import plotly.express as px
 import plotly.graph_objects as go
 import streamlit as st
 
-from preproc.parameters.features import parameters_from_tags
 from preproc.parameters.parameters import INDUSTRIES
 
 st.set_page_config(page_title="Censere", page_icon="📈", layout="wide")
@@ -115,28 +114,53 @@ def get_model(sector: str):
     return (real, False) if real is not None else (FakeModel(sector), True)
 
 
-def model_input(x: dict, features: list) -> pd.DataFrame:
+def _ratio(a: float, b: float) -> float:
+    return a / b if b else np.nan
+
+
+def model_row(x: dict) -> dict:
     """
-    The app's numbers ($M) -> one row with the model's features ($).
-    Ratios (free cash flow, debt/equity, ROA, ROE) are derived with the same
-    formulas as in training, from preproc/parameters/parameters.py.
+    The app's numbers ($M) -> the market-data CSV columns the app can fill ($, ratios as fractions).
+    Columns the form doesn't ask for (employees, customers, TAM, funding, current ratio...)
+    are left out: the model's imputer fills them with the training median.
+    Market-price columns (market_cap, enterprise_value, pe_ratio, ev_to_ebitda, share_price)
+    are never inputs: they are, or contain, the valuation we predict.
     """
     M = 1e6
-    row = pd.DataFrame([{
-        "revenue": x["revenue"] * M,
+    revenue = x["revenue"] * M
+    gross_profit = (x["revenue"] - x["cost_of_sales"]) * M
+    ebitda = (x["operating_income"] + x["non_cash_items"]) * M  # D&A ~ non-cash items
+    net_income = x["net_income"] * M
+    equity = x["equity"] * M
+    total_assets = x["total_assets"] * M
+    return {
+        "annual_revenue": revenue,
+        "revenue_growth": x["revenue"] / x["revenue_prev"] - 1,
+        "gross_profit": gross_profit,
+        "gross_profit_margin": _ratio(gross_profit, revenue),
+        "ebitda": ebitda,
+        "ebitda_margin": _ratio(ebitda, revenue),
         "operating_income": x["operating_income"] * M,
-        "net_income": x["net_income"] * M,
-        "total_assets": x["total_assets"] * M,
-        "cash": x["cash"] * M,
+        "net_income": net_income,
+        "free_cash_flow": (x["cfo"] - x["capex"]) * M,
+        "operating_cash_flow": x["cfo"] * M,
+        "total_assets": total_assets,
         "total_liabilities": x["total_liabilities"] * M,
         "total_debt": x["debt"] * M,
-        "stockholders_equity": x["equity"] * M,
-        "cfo": x["cfo"] * M,
+        "cash_and_equivalents": x["cash"] * M,
+        "shareholders_equity": equity,
+        "debt_to_equity": _ratio(x["debt"] * M, equity),
+        "return_on_assets": _ratio(net_income, total_assets),
+        "return_on_equity": _ratio(net_income, equity),
         "capex": x["capex"] * M,
-        "revenue_growth": x["revenue"] / x["revenue_prev"] - 1,
+        "shares_outstanding": x["shares_outstanding"] * M,
         "industry": x["industry"],
-    }])
-    return parameters_from_tags(row)[features]
+    }
+
+
+def model_input(x: dict, features: list) -> pd.DataFrame:
+    """One row with exactly the model's features; the ones the app can't fill are NaN."""
+    return pd.DataFrame([model_row(x)]).reindex(columns=features)
 
 
 def predict(model, x: dict) -> float:
@@ -257,7 +281,6 @@ with col_out:
         err = next(m["typical_error_factor"] for m in model["metrics"] if m["model"] == model["model"])
         st.caption(f"Model: {model['model']}, trained on {model['rows']:,} public-company years. "
                    f"On companies it never saw, the estimate is typically within ×{err:.1f} of the real value.")
-
     base = complete({
         "revenue": revenue, "revenue_prev": revenue_prev, "cost_of_sales": cost_of_sales,
         "opex": opex, "rnd": rnd, "cash": cash, "debt": debt, "equity": equity,
@@ -265,6 +288,10 @@ with col_out:
         "non_cash_items": non_cash, "other_liabilities": other_liab, "industry": sector, **advanced,
     })
     v0 = predict(model, base)
+    if not is_fake:
+        not_asked = [f for f in model["features"] if f not in model_row(base)]
+        if not_asked:
+            st.caption("Not asked by the form, filled with the training median: " + ", ".join(not_asked))
 
     # ---- Result ----
     m1, m2, m3 = st.columns(3)
