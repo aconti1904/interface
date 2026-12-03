@@ -16,11 +16,11 @@ import plotly.express as px
 import plotly.graph_objects as go
 import streamlit as st
 
-from preproc.parameters.parameters import INDUSTRIES
+from industries import INDUSTRIES
 
 st.set_page_config(page_title="Censere", page_icon="📈", layout="wide")
 
-# Industry groups from the SIC code, as in training (preproc/parameters/parameters.py)
+# Industry groups from the SIC code, as in training (copy of censere's preproc/parameters/parameters.py)
 SECTORS = list(INDUSTRIES)
 
 # Features of the FAKE model only (amounts in $M, shares in millions).
